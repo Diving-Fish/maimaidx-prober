@@ -15,6 +15,7 @@ import asyncio
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 from access.redis import redis
+from tools.json_snapshot import CHART_STATS_REVISION_KEY
 import os
 import socket
 from uuid import uuid4
@@ -36,7 +37,6 @@ mail_config = ...
 ci_token = ...
 # NEW: global scheduler
 scheduler = AsyncIOScheduler()
-chart_stat_updated = False
 
 # ...existing code...
 with open('config.json', encoding='utf-8') as fr:
@@ -131,8 +131,6 @@ def _execute_fixed_inner_level_sql():
             while cur.nextset():
                 pass
     finally:
-        global chart_stat_updated
-        chart_stat_updated = True
         conn.close()
 
 @asynccontextmanager
@@ -176,6 +174,8 @@ async def run_fixed_inner_level_job():
             return
         try:
             await asyncio.to_thread(_execute_fixed_inner_level_sql)
+            # Notify all Hypercorn workers, not just the scheduler's process.
+            await redis.incr(CHART_STATS_REVISION_KEY)
             app.logger.info("fixed-inner-level.sql executed successfully at 03:00 by this instance.")
         except Exception as e:
             app.logger.exception(f"Error executing fixed-inner-level.sql: {e}")

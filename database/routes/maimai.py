@@ -8,7 +8,7 @@ https://www.diving-fish.com/api/maimaidxprober/*
 import asyncio
 import time
 from collections import defaultdict
-from app import app, developer_required, login_required, login_or_token_required, oauth_or_login_required, oauth_optional_required, md5, is_developer, chart_stat_updated, scheduler, job_lock
+from app import app, developer_required, login_required, login_or_token_required, oauth_or_login_required, oauth_optional_required, md5, is_developer, scheduler, job_lock
 from apscheduler.triggers.cron import CronTrigger
 from quart import Quart, request, g, make_response
 from tools._jwt import *
@@ -20,12 +20,14 @@ import random
 from access.redis import redis
 from tools.maidle import Maidle, maidle_data as maidle_cache, songs_id_map as maidle_map
 import tools.record_filter as record_filter
+from tools.json_snapshot import JsonSnapshot, CHART_STATS_REVISION_KEY
 
 
-cs_cache = {}
-cs_cache_eTag = md5(json.dumps(cs_cache, ensure_ascii=False))
+cs_cache = None
+cs_cache_revision = None
+cs_cache_lock = asyncio.Lock()
 md_cache = music_data()
-md_cache_eTag = md5(json.dumps(md_cache))
+md_snapshot = JsonSnapshot(md_cache)
 md_map = {}
 md_title_type_map = {}
 for music in md_cache:
@@ -284,15 +286,7 @@ async def get_music_data():
     """
     获取 maimai 的歌曲数据。
     """
-    if request.headers.get('If-None-Match') == '"' + md_cache_eTag + '"':
-        resp = await make_response("", 304)
-        resp.headers['cache-control'] = "private, max_age=86400"
-        return resp
-    resp = await make_response(json.dumps(md_cache))
-    resp.headers['ETag'] = '"' + md_cache_eTag + '"';
-    resp.headers['content-type'] = "application/json; charset=utf-8"
-    resp.headers['cache-control'] = "private, max_age=86400"
-    return resp
+    return await md_snapshot.response()
 
 
 @app.route("/player/records", methods=['GET'])
@@ -1048,26 +1042,22 @@ async def rating_ranking():
 
 @app.route("/chart_stats", methods=['GET'])
 async def chart_stats():
-    """
-    返回谱面的相对难度等数据。
-    """
-    global cs_cache
-    global cs_cache_eTag
+    """Return the serialized snapshot, rebuilding once per worker after updates."""
+    global cs_cache, cs_cache_revision
+    revision = await redis.get(CHART_STATS_REVISION_KEY)
+    if cs_cache is None or revision != cs_cache_revision:
+        async with cs_cache_lock:
+            revision = await redis.get(CHART_STATS_REVISION_KEY)
+            if cs_cache is None or revision != cs_cache_revision:
+                data = await build_chart_stats()
+                snapshot = JsonSnapshot(data, ensure_ascii=False, default=float)
+                # Publish the body and validator together. If statistics changed
+                # during the build, the next request sees a newer revision.
+                cs_cache, cs_cache_revision = snapshot, revision
+    return await cs_cache.response()
 
-    if chart_stat_updated:
-        cs_cache = {}
-        cs_cache_eTag = None
-        
-    if len(cs_cache) > 0:
-        if request.headers.get('If-None-Match') == '"' + cs_cache_eTag + '"':
-            resp = await make_response("", 304)
-            resp.headers['cache-control'] = "private, max_age=86400"
-            return resp
-        resp = await make_response(json.dumps(cs_cache, ensure_ascii=False, default=float))
-        resp.headers['ETag'] = '"' + cs_cache_eTag + '"';
-        resp.headers['content-type'] = "application/json; charset=utf-8"
-        resp.headers['cache-control'] = "private, max_age=86400"
-        return resp
+
+async def build_chart_stats():
     cursor2 = await NewRecord.raw('''select c.difficulty as diff,
         SUM(recordanalysis.sum_achievements) / SUM(recordanalysis.cnt) as ach,
         SUM(recordanalysis.d) / SUM(recordanalysis.cnt) as d,
@@ -1123,12 +1113,7 @@ async def chart_stats():
             "fc_dist": [elem.cnt - int(elem.fc) - int(elem.fcp) - int(elem.ap) - int(elem.app), int(elem.fc), elem.fcp, elem.ap, elem.app]
         }
 
-    data = {"charts": charts, "diff_data": diff_data}
-    cs_cache = data
-    cs_cache_eTag = md5(json.dumps(cs_cache, ensure_ascii=False, default=float))
-    resp = await make_response(json.dumps(data, ensure_ascii=False, default=float))
-    resp.headers['content-type'] = "application/json; charset=utf-8"
-    return resp
+    return {"charts": charts, "diff_data": diff_data}
 
 
 @app.route("/maidle/data", methods=['GET'])

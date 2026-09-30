@@ -17,9 +17,10 @@ from tools._jwt import *
 from models.chunithm import *
 import tools.page_parser as page_parser
 import tools.record_filter as record_filter
+from tools.json_snapshot import JsonSnapshot
 
 md_cache = chuni_music_data()
-md_cache_eTag = md5(json.dumps(md_cache))
+md_snapshot = JsonSnapshot(md_cache)
 md_map = {}
 md_title_map = {}
 md_title_we_map = {}
@@ -41,15 +42,7 @@ async def get_music_data_chuni():
     获取所有乐曲的数据。
     """
 
-    if request.headers.get('If-None-Match') == '"' + md_cache_eTag + '"':
-        resp = await make_response("", 304)
-        resp.headers['cache-control'] = "private, max_age=86400"
-        return resp
-    resp = await make_response(json.dumps(md_cache))
-    resp.headers['ETag'] = '"' + md_cache_eTag + '"';
-    resp.headers['content-type'] = "application/json; charset=utf-8"
-    resp.headers['cache-control'] = "private, max_age=86400"
-    return resp
+    return await md_snapshot.response()
 
 
 @app.route("/chuni/player/update_records_html", methods=['POST'])
