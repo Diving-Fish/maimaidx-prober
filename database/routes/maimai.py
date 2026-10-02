@@ -34,6 +34,36 @@ for music in md_cache:
     md_map[music['id']] = music
     md_title_type_map[(music["title"], music["type"])] = music
 
+# Each worker checks the DB independently, including edits made directly in SQL.
+MUSIC_CACHE_TTL = 60
+md_refreshed_at = time.monotonic()
+md_refresh_lock = asyncio.Lock()
+
+
+@app.before_request
+async def refresh_music_cache():
+    global md_cache, md_snapshot, md_map, md_title_type_map, md_refreshed_at
+    if time.monotonic() - md_refreshed_at < MUSIC_CACHE_TTL:
+        return
+    async with md_refresh_lock:
+        if time.monotonic() - md_refreshed_at < MUSIC_CACHE_TTL:
+            return
+        try:
+            rows = await (Music.select(Music, Chart).join(Chart)
+                          .order_by(Music.id, Chart.level).aio_execute())
+            data = music_data(rows)
+            snapshot = JsonSnapshot(data)
+            by_id = {music['id']: music for music in data}
+            by_title_type = {(music['title'], music['type']): music for music in data}
+            # Publish together without an await so readers see a consistent version.
+            md_cache, md_snapshot = data, snapshot
+            md_map, md_title_type_map = by_id, by_title_type
+        except Exception:
+            app.logger.exception("Failed to refresh music data; retaining previous snapshot")
+        # Also back off after failures instead of retrying on every request.
+        md_refreshed_at = time.monotonic()
+
+
 maidle_cache_eTag = md5(json.dumps(maidle_cache, ensure_ascii=False))
 
 def get_ds(r: Dict):
@@ -286,7 +316,7 @@ async def get_music_data():
     """
     获取 maimai 的歌曲数据。
     """
-    return await md_snapshot.response()
+    return await md_snapshot.response(max_age=60)
 
 
 @app.route("/player/records", methods=['GET'])

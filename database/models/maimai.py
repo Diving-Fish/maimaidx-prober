@@ -279,10 +279,11 @@ def platerecord_json(platerecord: NewRecord, masked: bool):
     return data
 
 
-def music_data():
+def music_data(music=None):
     data = []
     dct = None
-    music = Music.select(Music, Chart).join(Chart)
+    if music is None:
+        music = Music.select(Music, Chart).join(Chart).order_by(Music.id, Chart.level)
     prev_music_id = 0
     for m in music:
         m: Music
@@ -321,7 +322,8 @@ def music_data():
         dct['charts'].append({
             'notes': notes, "charter": c.charter
         })
-    data.append(dct)
+    if dct is not None:
+        data.append(dct)
     data.sort(key=lambda x: int(x['id']))
     return data
 

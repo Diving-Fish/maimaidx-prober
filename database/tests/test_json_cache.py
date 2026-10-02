@@ -41,7 +41,8 @@ class HttpCacheTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get(url)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(await response.get_data(), json.dumps(self.data).encode())
-            self.assertEqual(response.headers['Cache-Control'], 'private, max-age=86400')
+            self.assertEqual(response.headers['Cache-Control'],
+                             'private, max-age=60' if url == '/music_data' else 'private, max-age=86400')
             self.assertEqual(response.headers['ETag'], 'W/"' + self.snapshot.etag + '"')
             self.assertIn('Accept-Encoding', response.headers['Vary'])
 
@@ -54,7 +55,7 @@ class HttpCacheTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 304)
                 self.assertEqual(await response.get_data(), b'')
                 self.assertEqual(response.headers['ETag'], f'W/"{tag}"')
-                self.assertEqual(response.headers['Cache-Control'], 'private, max-age=86400')
+                self.assertEqual(response.headers['Cache-Control'], 'private, max-age=60')
 
     async def test_stale_validator_returns_complete_body(self):
         response = await self.client.get('/music_data', headers={'If-None-Match': 'W/"old"'})
@@ -71,6 +72,75 @@ class HttpCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('舞萌'.encode(), snapshot.body)
         self.assertEqual(json.loads(snapshot.body)['average'], 100.5)
         self.assertEqual(snapshot.etag, hashlib.md5(snapshot.body).hexdigest())
+
+
+class MusicRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.old = {'id': '11879', 'title': 'removed', 'type': 'DX'}
+        self.kept = {'id': '1', 'title': 'kept', 'type': 'SD'}
+        self.query = Mock()
+        self.query.join.return_value = self.query
+        self.query.order_by.return_value = self.query
+        self.query.aio_execute = AsyncMock(return_value=[self.kept])
+        self.clock = Mock(return_value=61)
+        self.env = {
+            'time': SimpleNamespace(monotonic=self.clock), 'MUSIC_CACHE_TTL': 60,
+            'md_refreshed_at': 0, 'md_refresh_lock': asyncio.Lock(),
+            'Music': SimpleNamespace(select=Mock(return_value=self.query), id=object()),
+            'Chart': SimpleNamespace(level=object()), 'music_data': lambda rows: rows,
+            'JsonSnapshot': JsonSnapshot, 'md_cache': [self.old, self.kept],
+            'md_snapshot': JsonSnapshot([self.old, self.kept]),
+            'md_map': {'11879': self.old, '1': self.kept},
+            'md_title_type_map': {('removed', 'DX'): self.old, ('kept', 'SD'): self.kept},
+            'app': SimpleNamespace(logger=Mock()),
+        }
+        self.refresh = load_function('routes/maimai.py', 'refresh_music_cache', self.env)
+        self.app = Quart(__name__)
+        self.app.before_request(self.refresh)
+        self.app.add_url_rule('/music_data', 'music',
+                             load_function('routes/maimai.py', 'get_music_data', self.env))
+        self.client = self.app.test_client()
+
+    async def test_deletion_refreshes_body_etag_and_all_indexes(self):
+        old_tag = self.env['md_snapshot'].etag
+        response = await self.client.get('/music_data', headers={'If-None-Match': f'W/"{old_tag}"'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(await response.get_json(), [self.kept])
+        self.assertNotEqual(response.headers['ETag'], f'W/"{old_tag}"')
+        self.assertNotIn('11879', self.env['md_map'])
+        self.assertNotIn(('removed', 'DX'), self.env['md_title_type_map'])
+        response = await self.client.get('/music_data', headers={'If-None-Match': response.headers['ETag']})
+        self.assertEqual(response.status_code, 304)
+        self.query.aio_execute.assert_awaited_once()
+
+    async def test_concurrent_expired_requests_share_one_refresh(self):
+        async def read():
+            await asyncio.sleep(0.01)
+            return [self.kept]
+        self.query.aio_execute.side_effect = read
+        await asyncio.gather(*(self.refresh() for _ in range(6)))
+        self.query.aio_execute.assert_awaited_once()
+        self.clock.return_value = 122
+        await self.refresh()
+        self.assertEqual(self.query.aio_execute.await_count, 2)
+
+    async def test_failure_preserves_snapshot_and_backs_off(self):
+        previous = self.env['md_snapshot']
+        self.query.aio_execute.side_effect = RuntimeError('database unavailable')
+        await self.refresh()
+        await self.refresh()
+        self.assertIs(self.env['md_snapshot'], previous)
+        self.assertIn('11879', self.env['md_map'])
+        self.query.aio_execute.assert_awaited_once()
+        self.env['app'].logger.exception.assert_called_once()
+
+    async def test_empty_database_clears_snapshot_and_indexes(self):
+        self.query.aio_execute.return_value = []
+        await self.refresh()
+        self.assertEqual(json.loads(self.env['md_snapshot'].body), [])
+        self.assertEqual(self.env['md_map'], {})
+        formatter = load_function('models/maimai.py', 'music_data', {})
+        self.assertEqual(formatter([]), [])
 
 
 class ChartStatsTests(unittest.IsolatedAsyncioTestCase):
