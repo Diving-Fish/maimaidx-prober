@@ -500,7 +500,7 @@ async def get_dx_and_sd(player, records=None):
     l1 = []
     l2 = []
     for r in l:
-        setattr(r, 'ra', ScoreCoefficient(r.achievements).ra(r.ds))
+        setattr(r, 'ra', record_ra(r.achievements, r.ds, r.fc))
         if r.is_new:
             l2.append(r)
         else:
@@ -519,7 +519,7 @@ async def get_dx_and_sd_for50(player, records=None):
     for r in l:
         if int(r.id) >= 100000:
             continue
-        setattr(r, 'ra', ScoreCoefficient(r.achievements).ra(r.ds))
+        setattr(r, 'ra', record_ra(r.achievements, r.ds, r.fc))
         if r.is_new:
             l2.append(r)
         else:

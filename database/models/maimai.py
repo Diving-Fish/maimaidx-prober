@@ -123,6 +123,19 @@ class ScoreCoefficient:
         return int(self.c * ds * min(100.5, self.a) / 100)
 
 
+AP_FC = ("ap", "app")
+
+
+def ap_bonus(fc) -> int:
+    """新版本起 AP / AP+ 的谱面单曲 ra 额外 +1。"""
+    return 1 if fc in AP_FC else 0
+
+
+def record_ra(achievements, ds, fc) -> int:
+    """单曲 ra（含 AP 加成）。打码反推完成率时用不含加成的 ScoreCoefficient.ra。"""
+    return ScoreCoefficient(achievements).ra(ds) + ap_bonus(fc)
+
+
 # 版本 -> 牌子代号。get_plate_name 与 /player/records 的 plate 过滤共用这张表。
 VERSION_PREFIX = {
     "maimai PLUS": "真",
@@ -253,7 +266,7 @@ def record_json(record: NewRecord, masked: bool):
         "rate": sc.r,
         "fc": record.fc,
         "fs": record.fs,
-        "ra": ra,
+        "ra": ra + ap_bonus(record.fc),
         "ds": record.ds,
         "song_id": record.id
     }

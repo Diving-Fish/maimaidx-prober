@@ -22,7 +22,7 @@ import sys
 import time
 
 # 复用现有模型与算法（models.maimai 会在 import 时建表并加载配置）
-from models.maimai import db, Player, NewRecord, ScoreCoefficient
+from models.maimai import db, Player, NewRecord, record_ra
 
 SQL_FOR50 = (
     'select newrecord.achievements, newrecord.fc, newrecord.fs, newrecord.dxScore, '
@@ -40,7 +40,7 @@ async def compute_ra_for(player_id: int, touch_access_time: bool, dry_run: bool)
     sd = []   # 旧版本 (b35)
     dx = []   # 新版本 (b15)
     for r in rows:
-        setattr(r, 'ra', ScoreCoefficient(r.achievements).ra(r.ds))
+        setattr(r, 'ra', record_ra(r.achievements, r.ds, r.fc))
         if r.is_new:
             dx.append(r)
         else:

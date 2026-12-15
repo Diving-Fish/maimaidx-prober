@@ -72,6 +72,7 @@ pub struct Record {
     pub release_date: String,
     #[serde(skip)]
     pub charter: String,
+    /// 含 AP 加成、未把宴谱置 0 的单曲 ra，用于 best 排序。
     #[serde(skip)]
     pub raw_ra: i64,
 }
@@ -100,6 +101,11 @@ pub fn score(achievement: f64, ds: f64) -> (i64, &'static str) {
     )
 }
 
+/// 新版本起 AP / AP+ 的谱面单曲 ra 额外 +1。
+pub fn ap_bonus(fc: &str) -> i64 {
+    i64::from(fc == "ap" || fc == "app")
+}
+
 pub fn value<T: mysql_async::prelude::FromValue>(row: &Row, key: &str) -> Result<T, String> {
     row.get_opt(key)
         .ok_or_else(|| format!("missing column {key}"))?
@@ -114,7 +120,10 @@ pub fn decode(row: Row) -> Result<Record, String> {
     let ds = value(&row, "ds")?;
     let song_id: i64 = value(&row, "id")?;
     let level_index: i64 = value(&row, "level")?;
-    let (mut ra, rate) = score(achievements, ds);
+    let fc: String = value(&row, "fc")?;
+    let (base_ra, rate) = score(achievements, ds);
+    let raw_ra = base_ra + ap_bonus(&fc);
+    let mut ra = raw_ra;
     let level_label = if song_id >= 100000 {
         ra = 0;
         "Utage"
@@ -132,7 +141,7 @@ pub fn decode(row: Row) -> Result<Record, String> {
         dx_score: value(&row, "dxScore")?,
         achievements,
         rate,
-        fc: value(&row, "fc")?,
+        fc,
         fs: value(&row, "fs")?,
         ra,
         ds,
@@ -144,7 +153,7 @@ pub fn decode(row: Row) -> Result<Record, String> {
         version: value(&row, "version")?,
         release_date: value(&row, "release_date")?,
         charter: value(&row, "charter")?,
-        raw_ra: score(achievements, ds).0,
+        raw_ra,
     })
 }
 
@@ -231,7 +240,9 @@ pub fn mask(record: &mut Record) {
     } else if coefficient == 0. {
         0.
     } else {
-        let value = record.raw_ra as f64 * 100. / coefficient / record.ds;
+        // 按不含 AP 加成的 ra 反推，与 Python get_masked_achievement 一致。
+        let base_ra = score(record.achievements, record.ds).0;
+        let value = base_ra as f64 * 100. / coefficient / record.ds;
         if value < minimum {
             minimum
         } else {

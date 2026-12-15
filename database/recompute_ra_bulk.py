@@ -5,8 +5,8 @@
 
   1. 先把 chart/music 两张小表读进内存，建 chart_id -> (ds, is_new) 映射；
   2. 按 player.id 分片，对 newrecord 做 **不带 join** 的原始扫描，直接取回
-     (player_id, chart_id, achievements) 元组（跳过 peewee 的逐行建模开销）；
-  3. 在 Python 里用 ScoreCoefficient 复刻单曲 ra，按玩家取 Top35(旧)/Top15(新)
+     (player_id, chart_id, achievements, fc) 元组（跳过 peewee 的逐行建模开销）；
+  3. 在 Python 里用 record_ra 复刻单曲 ra（含 AP 加成），按玩家取 Top35(旧)/Top15(新)
      求和，同时统计参与谱面数量；
   4. 每片用一条 CASE UPDATE 写回。
 
@@ -34,7 +34,7 @@ import sys
 import time
 from collections import defaultdict
 
-from models.maimai import db, ScoreCoefficient
+from models.maimai import db, record_ra
 
 
 async def _fetch_all(cur):
@@ -56,12 +56,12 @@ def compute_chunk(rows, cmap):
     """把一片原始成绩行汇总成 pid -> (rating, new_rating, legacy_count, new_count)。"""
     # pid -> [旧版 ra 列表, 新版 ra 列表]
     buckets = defaultdict(lambda: ([], []))
-    for pid, cid, ach in rows:
+    for pid, cid, ach, fc in rows:
         info = cmap.get(cid)
         if info is None:      # 宴谱或未知谱面，不计入 b50
             continue
         ds, is_new = info
-        ra = ScoreCoefficient(ach).ra(ds)
+        ra = record_ra(ach, ds, fc)
         legacy_list, new_list = buckets[pid]
         (new_list if is_new else legacy_list).append(ra)
 
@@ -132,7 +132,7 @@ async def main(opts):
     updated = 0
     for i, (a, b) in enumerate(chunks, 1):
         rows = await db.aio_execute_sql(
-            "SELECT player_id, chart_id, achievements FROM newrecord "
+            "SELECT player_id, chart_id, achievements, fc FROM newrecord "
             "WHERE player_id BETWEEN %s AND %s",
             (a, b), _fetch_all,
         )

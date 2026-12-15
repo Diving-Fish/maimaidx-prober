@@ -131,3 +131,24 @@ fn unicode_serialization_roundtrips() {
         json
     );
 }
+
+#[test]
+fn ap_bonus_only_for_ap_and_app() {
+    for (fc, bonus) in [("", 0), ("fc", 0), ("fcp", 0), ("ap", 1), ("app", 1)] {
+        assert_eq!(records::ap_bonus(fc), bonus, "{fc}");
+    }
+}
+
+#[test]
+fn masking_ignores_ap_bonus() {
+    let mut plain = sample_record();
+    plain.fc = "".into();
+    plain.achievements = 99.1234;
+    (plain.raw_ra, plain.rate) = records::score(plain.achievements, plain.ds);
+    let mut ap = plain.clone();
+    ap.fc = "ap".into();
+    ap.raw_ra += records::ap_bonus(&ap.fc);
+    records::mask(&mut plain);
+    records::mask(&mut ap);
+    assert_eq!(plain.achievements, ap.achievements);
+}
