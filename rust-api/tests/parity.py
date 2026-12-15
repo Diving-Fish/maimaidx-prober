@@ -76,7 +76,7 @@ def main():
                             config['jwt_secret'], algorithm='HS256')
         cookie_headers = {'Cookie': 'jwt_token=' + cookie}
         import_headers = {'Import-Token': import_token}
-        key_doc = json.loads((ROOT / 'diving-fish-auth/keys/jwks.json').read_text())
+        key_doc = json.loads((ROOT.parent / 'diving-fish-auth/keys/jwks.json').read_text())
         key_data = next(key for key in key_doc['keys'] if key['kid'] == key_doc['active'])
         signing_key = RSAAlgorithm.from_jwk(json.dumps(key_data))
         issuer = config['idp']['issuer'].rstrip('/')
