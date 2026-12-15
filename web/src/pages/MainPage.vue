@@ -895,6 +895,8 @@ export default {
       }
       else {
         record.ra = new ScoreCoefficient(record.achievements).ra(record.ds);
+        // 新版本起 AP / AP+ 单曲 ra 额外 +1
+        if (record.fc === "ap" || record.fc === "app") record.ra += 1;
       }
       record.level_label = this.level_label[record.level_index];
       if (isNaN(record.ra)) record.ra = 0;
