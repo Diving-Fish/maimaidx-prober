@@ -39,6 +39,9 @@
         </span>
       </v-tooltip>
     </template>
+    <template #item.ds="{ item }">
+      {{ item.ds.toFixed(1) }}
+    </template>
     <template #item.score="{ item }">
       <span style="display: inline-flex; align-items: center; gap: 4px;">
         {{ item.score }}
@@ -48,12 +51,9 @@
       </span>
     </template>
     <template #item.ra="{ item }">
-      <span
-        style="color: #4caf50"
-        v-if="item.rank <= limit"
-        >{{ item.ra }}</span
-      >
-      <span v-else>{{ item.ra }}</span>
+      <span :style="{ color: item.rank <= limit ? '#4caf50' : null }">
+        {{ item.ra.toFixed(2) }}
+      </span>
     </template>
   </v-data-table>
 </template>
