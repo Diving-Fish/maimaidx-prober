@@ -330,6 +330,12 @@ export default {
     search(n) {
       this.search = n;
     },
+    "$vuetify.theme.dark"() {
+      if (!this.chart) return;
+      this.chart.dispose();
+      this.chart = null;
+      if (this.snackbar) this.showChart(this.item);
+    },
   },
   methods: {
     getCoverPathById: function (songId) {
@@ -424,6 +430,7 @@ export default {
       };
       this.snackbar = true;
       let option = {
+        backgroundColor: "transparent",
         title: {
           text: `${item.title} ${item.type} ${item.level_label}`,
           left: "center",
@@ -563,10 +570,10 @@ export default {
         ],
       };
       if (this.chart === null) {
-        let that = this;
         setTimeout(() => {
-          that.chart = this.$echarts.init(this.$refs.chart_div);
-          that.chart.setOption(option);
+          const theme = this.$vuetify.theme.dark ? "dark" : undefined;
+          this.chart = this.$echarts.init(this.$refs.chart_div, theme);
+          this.chart.setOption(option);
         }, 100);
       } else {
         this.chart.setOption(option);
