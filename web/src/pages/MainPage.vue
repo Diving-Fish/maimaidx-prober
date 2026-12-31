@@ -427,6 +427,7 @@ import Tutorial from "../components/Tutorial.vue";
 import watchVisible from "../plugins/watchVisible";
 import ChuniOverPowerCalculators from "@/components/ChuniOverPowerCalculators";
 import ScoreCoefficient from '../scripts/ScoreCoefficient';
+import maimaiCsv from '../scripts/maimaiCsv';
 import VoteBox from "../components/VoteBox.vue";
 const xpath = require("xpath"),
   dom = require("xmldom").DOMParser;
@@ -1130,18 +1131,7 @@ export default {
       a.click();
     },
     exportToCSV: function () {
-      let text = "曲名,类别,难度,等级,定数,达成率,DX分数, DX Rating\n";
-      const escape = function (value) {
-        if (value.indexOf(",") == -1) {
-          return value;
-        } else {
-          return `"${value}"`;
-        }
-      };
-      for (const m of this.records) {
-        text += `${escape(m.title)},${m.type},${m.level_label},${m.level},${m.ds
-          },${m.achievements},${m.dxScore},${m.ra}\n`;
-      }
+      const text = maimaiCsv(this.records);
       const blob = new Blob([
         this.exportEncoding === "GBK" ? new Uint8Array(GBK.encode(text)) : text,
       ]);
